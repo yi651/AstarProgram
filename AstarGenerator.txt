@@ -1,0 +1,243 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+public class AstarGenerator : MonoBehaviour
+{
+    [SerializeField] public GridFiledManager gridManager; //　GridFiledManagerのメソッドとか使える様に。
+    [SerializeField] public GridFiledManager test; //　GridFiledManagerのメソッドとか使える様に。
+    [SerializeField] public int row = 10;
+    [SerializeField] public int col = 10;
+    [SerializeField] private GameObject gridTile;
+    public List<GridFiledManager.Cell> shortWayCellList = new List<GridFiledManager.Cell>();
+    public GameObject character;
+
+
+    public class AstarInfo
+    {
+        public AstarInfo previousInfo;    //　先のAstarInfoを保存して、ルートを再帰する用
+        public GridFiledManager.Cell cell;  //　自信のセル位置を確認したりする用
+        // cell　を記述する
+        // 自信のインスタンスを記述する。
+
+
+        public float step;
+        public float distance;
+        public float Weight { get { return step + distance; } }
+    }
+
+    public class OpenAndClosedCell  // オープンしたか、クローズドしたセルかを記録する調べるクラス
+    {
+        public bool open = false;
+        public bool Cloased = false;
+    }
+
+    // Start is called before the first frame update
+    void Start()
+    {
+        //　＜パラメータ類＞
+        gridManager = GameObject.Find("GridFiledManager").GetComponent<GridFiledManager>();
+
+
+
+        ProgramRun();
+
+        
+    //　＜以下、処理やメソッド呼び出し＞
+    
+        
+
+    }
+
+    public void ProgramRun()
+    {
+        transform.position = new Vector3(0.0f, 0f, 0.0f);   // グリッドマス全体の見かけの位置をリセット。
+        int x;
+        int z;
+
+        foreach (Transform child in gameObject.transform)
+        {
+            GameObject.Destroy(child.gameObject);
+        }
+
+        gridManager.GridFiledSetup(row, col);   // グリッドマスを設定する
+
+        for (int i = 0; i < row * col; i++)  //　グリッドマスの描画。
+        {
+            x = i % row;
+            z = i / col;
+
+            GameObject grid = Instantiate(gridTile, transform);
+            grid.transform.position = new Vector3(x, 0, z);
+            var g = grid.GetComponent<GridTile>();
+            g.ColorChange(gridManager.cells[i]);
+        }
+        transform.position = new Vector3(0.5f, 0f, 0.5f);   // グリッドマス全体の見かけの位置を原点に合わせる。
+
+        shortWayCellList = GetShortWay(gridManager.startCell, gridManager.goalCell);  //　最短経路を計算するメソッドを呼び出し。
+
+        if (shortWayCellList != null)
+        {
+
+            foreach (var n in shortWayCellList)
+            {
+                Debug.Log("(" + n.coord.X + "," + n.coord.Z + ")");
+            }
+
+
+            GridFiledManager.Cell dropCellPosi = shortWayCellList.Last();
+            Vector3 dropPosition = new Vector3(dropCellPosi.coord.X + 0.5f, 0.3f, dropCellPosi.coord.Z + 0.5f);
+            Instantiate(character, dropPosition, Quaternion.identity, transform);
+        }
+        else
+        {
+            ProgramRun();
+        }
+    }
+
+    //　スタート座標と、ゴール座標を入れると最短経路を格納したセルリストを返すメソッド
+    public List<GridFiledManager.Cell> GetShortWay(GridFiledManager.Cell startCell, GridFiledManager.Cell _goalCell)
+    {
+        var res = new List<GridFiledManager.Cell>();
+
+        var currentCell = startCell;  // 現在セル
+
+        List<AstarInfo> shortAstarList = new List<AstarInfo>(); //　ショートAstarInfoリストを宣言
+
+        List<GridFiledManager.Cell> closedList = new List<GridFiledManager.Cell>(); //　クローズしたCellリスト作成
+
+
+        AstarInfo currentInfo = AstarSimulate(currentCell, _goalCell, null);　　//　現在AstarInfoを計算
+
+
+        shortAstarList.Add(currentInfo);　　//　現在AstarInfoをショートAstarリストに追加
+
+
+        int debugCount = 0;  // 無限ループしてないか確認するデバック用のカウント
+
+        AstarInfo goalInfo = null;
+
+        while (true)  // 計算が終わるまで繰り返す
+        {
+            debugCount += 1;
+            currentInfo = shortAstarList.OrderBy(info => info.Weight).FirstOrDefault();　//　Weight昇順に並び替えた、最小のものを現在Infoにする
+
+
+
+
+            List<AstarInfo> astarWay4 = GetWay4Astar(currentInfo); // 4方向を計算してAstar追加
+           
+            shortAstarList.Remove(currentInfo);   // 最短Astarリストから現在Astarを削除
+            shortAstarList.AddRange(astarWay4);   // 計算した４方向をショートAstarリストに追加
+            closedList.Add(currentInfo.cell);     //　クローズドリストに追加する
+
+
+            goalInfo = astarWay4.FirstOrDefault(info => info.cell == _goalCell);
+            if (goalInfo != null)
+            {
+                Debug.Log("ゴールを発見したので終了します");
+                Debug.Log("発見に" + debugCount + "ループかかりました");
+                break;
+            }
+
+
+
+            // recentTargetsがゼロだったら行き止まりなので終了
+            if (shortAstarList.Count == 0)
+            {
+                Debug.Log("行き止まりなのでWhileループを抜けます");
+                break;
+            }
+
+            
+            /*
+            if (debugCount > 10000)
+            {
+                Debug.Log("無限ループの可能性があるので強制的に抜けます。");
+
+                break;
+            }
+            */
+
+        }
+
+        // ゴールが結果に含まれていない場合は最短経路が見つからなかった
+        if (goalInfo == null)
+        {
+            Debug.Log("ゴールへのルートが見つかりませんでした");
+            Debug.Log("終了まで" + debugCount + "ループかかりました");
+            return null;
+
+        }
+
+        // Previousを辿ってセルのリストを作成する
+        res.Add(goalInfo.cell);
+        AstarInfo current = goalInfo;
+        while (true)
+        {
+            if (current.previousInfo != null)
+            {
+                res.Add(current.previousInfo.cell);
+                current = current.previousInfo;
+            }
+            else
+            {
+                break;
+            }
+        }
+        return res;
+
+
+
+
+
+        List<AstarInfo> GetWay4Astar(AstarInfo _currentInfo)
+        {
+            var adjacentInfos = gridManager.GetAdjacentCells(_currentInfo.cell.coord.X, _currentInfo.cell.coord.Z)
+                   .Where(cell =>
+                   {
+                   // タイプが道でもなくゴールのセルでもない場合は対象外
+                   if (cell.cellType != GridFiledManager.CellType.Road && cell != _goalCell)
+                       {
+                           return false;
+                       }
+                   // 計算済みのセルは対象外
+                   if (closedList.Contains(cell))
+                       {
+                           return false;
+                       }
+                       return true;
+                   })
+                   .Select(cell => AstarSimulate(cell, _goalCell, currentInfo))
+                   .ToList();
+
+            return adjacentInfos;
+        }
+
+        
+
+
+
+
+        AstarInfo AstarSimulate(GridFiledManager.Cell nowCell, GridFiledManager.Cell goal, AstarInfo _previousInfo)  // Astarを計算して返すメソッド
+        {
+          
+            var result = new AstarInfo();
+            result.cell = nowCell;
+            result.previousInfo = _previousInfo;
+            result.step = _previousInfo == null ? 0 : _previousInfo.step + 1;
+            result.distance = (goal.coord - nowCell.coord).coordMagnitude;
+            return result;
+     
+        }
+
+    }
+
+
+    // Update is called once per frame
+    void Update()
+    {
+        
+    }
+}
